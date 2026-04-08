@@ -13,7 +13,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-import yfinance as yf
+import requests
 from rich.console import Console
 from rich.table import Table
 from rich import box
@@ -54,20 +54,31 @@ class Mention:
 
 def get_stock_price(ticker: str, date: datetime) -> float | None:
     """Return the closing price of a stock on or just after the given date."""
-    # Fetch a small window to account for weekends/holidays
+    # Use Yahoo Finance chart API directly — avoids the yfinance/multitasking dep issue
     start = date.replace(hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=7)
+    period1 = int(start.timestamp())
+    period2 = int(end.timestamp())
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+        f"?interval=1d&period1={period1}&period2={period2}"
+    )
+    headers = {"User-Agent": "Mozilla/5.0"}
     try:
-        hist = yf.download(
-            ticker,
-            start=start.strftime("%Y-%m-%d"),
-            end=end.strftime("%Y-%m-%d"),
-            progress=False,
-            auto_adjust=True,
+        resp = requests.get(url, headers=headers, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        closes = (
+            data.get("chart", {})
+                .get("result", [{}])[0]
+                .get("indicators", {})
+                .get("quote", [{}])[0]
+                .get("close", [])
         )
-        if hist.empty:
+        closes = [c for c in closes if c is not None]
+        if not closes:
             return None
-        return float(hist["Close"].iloc[0])
+        return float(closes[0])
     except Exception:
         return None
 
